@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en" data-theme="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrivacyLens</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="wrap">
+  <div id="top"></div>
+
+  <section class="hero">
+    <div>
+      <h2>Point the <b>lens</b> at anything sensitive.</h2>
+      <p class="lead">Under the lens, every card, OTP, phone and name is already redacted by 7 validated patterns and a fine-tuned BERT model, then checked for leaks before release.</p>
+      <span class="hint">◉ Move your mouse over the card. It shows exactly what you type below.</span>
+    </div>
+    <div class="stage" id="stage" role="img" aria-label="Your input, with sensitive values revealed as redacted under a moving lens"></div>
+  </section>
+
+  <section class="stats" aria-label="Summary">
+    <div class="stat"><b id="sCount">0</b><span>sensitive spans</span></div>
+    <div class="stat"><b id="sTypes">—</b><span>types found</span></div>
+    <div class="stat"><b id="sLatency">—</b><span>detection latency</span></div>
+    <div class="stat" id="leakStat"><b id="sLeak">0</b><span>values leaked to output</span></div>
+  </section>
+
+  <section class="flow">
+    <div class="panel">
+      <div class="phead"><h2><span class="n">01</span>Input</h2><button class="ghost" id="clear">Clear</button></div>
+      <div class="pbody">
+        <textarea id="input" spellcheck="false" placeholder="Paste a form, chat message, or page text…"></textarea>
+        <div class="samples" id="samples"></div>
+      </div>
+    </div>
+
+    <div class="arrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+
+    <div class="panel">
+      <div class="phead"><h2><span class="n">02</span>Detections</h2></div>
+      <div class="pbody">
+        <div class="text" id="highlight"><span class="empty">Detected spans appear here.</span></div>
+        <ul class="list" id="list"></ul>
+      </div>
+    </div>
+
+    <div class="arrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+
+    <div class="panel">
+      <div class="phead"><h2><span class="n">03</span>Sanitized output</h2><button class="ghost" id="copy">Copy</button></div>
+      <div class="pbody">
+        <div class="text" id="output"><span class="empty">Safe-to-share text appears here.</span></div>
+        <div class="err" id="err" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <p style="margin:16px 0 0"><a class="cta" href="/pipeline">See how this exact input moves through the pipeline →</a></p>
+
+  <div class="next" id="next"></div>
+  <footer id="foot"></footer>
+</div>
+
+<script src="/static/common.js"></script>
+<script>
+const input = $("input");
+const lensView = lens($("stage"));
+let latest = null;
+
+function renderHighlight(text, dets) {
+  if (!text) return '<span class="empty">Detected spans appear here.</span>';
+  let html = "", cur = 0;
+  dets.forEach((d, i) => {
+    html += esc(text.slice(cur, d.start));
+    html += `<mark data-i="${i}">${esc(text.slice(d.start, d.end))}<sup>${d.label}</sup></mark>`;
+    cur = d.end;
+  });
+  return html + esc(text.slice(cur));
+}
+
+function render(res) {
+  latest = res;
+  const dets = res.detections;
+  $("highlight").innerHTML = renderHighlight(res.original, dets);
+  lensView.show(res.original, dets);
+  $("output").innerHTML = renderOutput(res.sanitized);
+  $("list").innerHTML = dets.map((d, i) =>
+    `<li data-i="${i}"><span class="lbl">${d.label}</span><span class="val" title="${esc(d.text)}">${esc(d.text)}</span><span class="conf">${Math.round(d.confidence * 100)}%</span></li>`
+  ).join("");
+  const types = [...new Set(dets.map((d) => d.label))];
+  $("sCount").textContent = dets.length;
+  $("sTypes").textContent = types.length ? types.join(" · ") : "—";
+  $("sTypes").style.fontSize = types.length > 2 ? "15px" : "";
+  $("sLatency").textContent = res.original ? `${res.latency_ms.toFixed(1)} ms` : "—";
+  $("sLeak").textContent = `${res.leaked} / ${dets.length}`;
+  $("leakStat").classList.toggle("alert", res.leaked > 0);
+  $("err").hidden = true;
+}
+
+const run = liveSanitize(input, {
+  onResult: render,
+  onError: (e) => {
+    $("output").innerHTML = '<span class="empty">Output withheld.</span>';
+    $("err").textContent = e.message || "Backend unreachable";
+    $("err").hidden = false;
+  },
+});
+
+addSamples($("samples"), (text) => { input.value = text; run(true); });
+$("clear").onclick = () => { input.value = ""; run(true); input.focus(); };
+$("copy").onclick = async () => {
+  if (!latest || !latest.sanitized) return;
+  try { await navigator.clipboard.writeText(latest.sanitized); $("copy").textContent = "Copied"; }
+  catch { $("copy").textContent = "Copy failed"; }
+  setTimeout(() => ($("copy").textContent = "Copy"), 1200);
+};
+
+function linkHover(e, on) {
+  const el = e.target.closest("[data-i]");
+  if (!el) return;
+  const m = $("highlight").querySelector(`mark[data-i="${el.dataset.i}"]`);
+  if (m) m.classList.toggle("on", on);
+}
+$("list").addEventListener("mouseover", (e) => linkHover(e, true));
+$("list").addEventListener("mouseout", (e) => linkHover(e, false));
+
+input.value = lastInput.get() || SAMPLES["Checkout form"];
+run(true);
+</script>
+</body>
+</html>
